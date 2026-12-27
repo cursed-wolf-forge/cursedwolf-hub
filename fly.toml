@@ -1,0 +1,18 @@
+# The app keeps the name it had when it ran only meal-roulette, so its secrets and volume carry over.
+app = "meal-roulette"
+primary_region = "syd"
+kill_signal = "SIGTERM"
+kill_timeout = "20s"
+
+# There is no http_service or services section: nothing here has a public address.
+
+[deploy]
+  release_command = "sh -c 'sqlx migrate run --source /app/migrations --database-url \"$MIGRATE_DATABASE_URL\"'"
+
+[mounts]
+  source = "tailscale_state"
+  destination = "/data"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "512mb"

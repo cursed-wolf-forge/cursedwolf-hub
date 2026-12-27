@@ -1,0 +1,24 @@
+[
+  {
+    "name": "wiki",
+    "title": "Wiki",
+    "about": "Our shared pages and notes",
+    "icon": "/logo.svg",
+    "image": "ghcr.io/kirsten-schelling/cursedwolf-wiki",
+    "packages": ["git", "openssh-client"],
+    "run": "/wiki/start.sh",
+    "serve": "unix:/run/wiki/http.sock",
+    "secrets": ["WIKI_DEPLOY_KEY"]
+  },
+  {
+    "name": "meal-roulette",
+    "title": "Meal Roulette",
+    "about": "Weekly dinners and shopping list",
+    "icon": "/assets/icon.svg",
+    "image": "ghcr.io/kirsten-schelling/meal-roulette",
+    "release": "./sqlx migrate run --source migrations --database-url \"$MIGRATE_DATABASE_URL\"",
+    "run": "env IP=127.0.0.1 PORT=8080 ./server",
+    "serve": "8080",
+    "secrets": ["DATABASE_URL", "MIGRATE_DATABASE_URL"]
+  }
+]

@@ -1,14 +1,4 @@
-// To add a tool, add it here. `name` is its device name on the tailnet, and the tool must allow
-// the hub to frame it.
-const tools = [
-  { name: 'wiki', title: 'Wiki', about: 'Our shared pages and notes', icon: '/logo.svg' },
-  {
-    name: 'meal-roulette',
-    title: 'Meal Roulette',
-    about: 'Weekly dinners and shopping list',
-    icon: '/assets/icon.svg',
-  },
-];
+const tools = await (await fetch('/apps.json', { cache: 'no-cache' })).json();
 
 const home = document.querySelector('#home');
 const openTool = document.querySelector('#open-tool');

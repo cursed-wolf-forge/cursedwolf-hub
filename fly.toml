@@ -7,7 +7,7 @@ kill_timeout = "20s"
 # There is no http_service or services section: nothing here has a public address.
 
 [deploy]
-  release_command = "sh -c 'sqlx migrate run --source /app/migrations --database-url \"$MIGRATE_DATABASE_URL\"'"
+  release_command = "/hub/release.sh"
 
 [mounts]
   source = "tailscale_state"

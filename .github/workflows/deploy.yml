@@ -5,7 +5,7 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
-  # Each app calls this once it has published a new image.
+  # publish.yml calls this once an app has a new image.
   workflow_call:
     secrets:
       FLY_API_TOKEN:
@@ -27,22 +27,27 @@ jobs:
         with:
           repository: kirsten-schelling/cursedwolf-hub
           ref: ${{ github.repository == 'kirsten-schelling/cursedwolf-hub' && github.ref || 'main' }}
-      - run: docker build --pull --tag "$IMAGE" .
-      - name: Check the programs in the image
-        run: docker run --rm "$IMAGE" sh -c 'sqlx --version && tailscale version && git --version && ssh-keygen -F github.com -f /wiki/known_hosts > /dev/null && test -f /hub/page/index.html'
-      - name: Join three devices, keep retrying apps that cannot start, and stop when asked
+      - run: bash build.sh "$IMAGE"
+      - name: Give an app only the secrets it lists
+        run: |
+          echo '[{ "name": "hub", "run": "env", "secrets": ["LISTED"] }]' > "$RUNNER_TEMP/apps.json"
+          docker run --rm -v "$RUNNER_TEMP/apps.json:/hub/page/apps.json" -e LISTED=yes -e OTHER=no "$IMAGE" /hub/run-app.sh hub run > "$RUNNER_TEMP/seen"
+          grep '^LISTED=yes$' "$RUNNER_TEMP/seen"
+          ! grep '^OTHER=' "$RUNNER_TEMP/seen"
+      - name: Give every app an address, keep retrying one that cannot start, and stop when asked
         run: |
           mkdir "$RUNNER_TEMP/stand-ins"
-          cd "$RUNNER_TEMP/stand-ins"
-          printf '#!/bin/sh\nexec sleep 600\n' > tailscaled
-          printf '#!/bin/sh\necho "tailscale $*"\n' > tailscale
-          chmod +x tailscaled tailscale
-          docker run -d --name hub --memory 512m -v "$PWD/tailscaled:/usr/local/bin/tailscaled" -v "$PWD/tailscale:/usr/local/bin/tailscale" \
-            -e TS_AUTHKEY=none -e WIKI_DEPLOY_KEY=none -e DATABASE_URL=postgres://nobody@127.0.0.1:1/none "$IMAGE"
-          logs() { docker logs hub 2>&1; }
-          for _ in $(seq 45); do test "$(logs | grep -c 'wiki stopped')" -ge 2 && break; sleep 1; done
-          test "$(logs | grep -c 'wiki stopped')" -ge 2
-          for served in 'meal-roulette.sock serve --bg 8080' 'wiki.sock serve --bg unix:/run/wiki/http.sock' 'hub.sock serve --bg /hub/page'; do logs | grep -F "$served"; done
+          printf '#!/bin/sh\nexec sleep 600\n' > "$RUNNER_TEMP/stand-ins/tailscaled"
+          printf '#!/bin/sh\necho "tailscale $*"\n' > "$RUNNER_TEMP/stand-ins/tailscale"
+          chmod +x "$RUNNER_TEMP"/stand-ins/*
+          docker run -d --name hub --memory 512m -v "$RUNNER_TEMP/stand-ins/tailscaled:/usr/local/bin/tailscaled" -v "$RUNNER_TEMP/stand-ins/tailscale:/usr/local/bin/tailscale" -e TS_AUTHKEY=none "$IMAGE"
+          first=$(jq -r '.[0].name' apps.json)
+          for _ in $(seq 45); do test "$(docker logs hub 2>&1 | grep -c "$first stopped")" -ge 2 && break; sleep 1; done
+          docker logs hub > "$RUNNER_TEMP/log" 2>&1
+          test "$(grep -c "$first stopped" "$RUNNER_TEMP/log")" -ge 2
+          jq -r '.[] | "\(.name).sock serve --bg \(.serve)"' apps.json > "$RUNNER_TEMP/served"
+          echo 'hub.sock serve --bg /hub/page' >> "$RUNNER_TEMP/served"
+          while read -r line; do grep -F "$line" "$RUNNER_TEMP/log"; done < "$RUNNER_TEMP/served"
           docker stop --time 15 hub
           test "$(docker inspect --format '{{.State.ExitCode}}' hub)" = 0
       - if: failure()
@@ -55,6 +60,9 @@ jobs:
         env:
           FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
         run: |
+          flyctl secrets list --json | jq -r '.[].name' > "$RUNNER_TEMP/set"
+          missing=$(jq -r '.[] | .name as $app | .secrets[] | "\(.) \($app)"' apps.json | while read -r secret app; do grep -qx "$secret" "$RUNNER_TEMP/set" || echo "$app needs the secret $secret. Set it with: fly secrets set --stage --app meal-roulette $secret=..."; done)
+          if [ -n "$missing" ]; then echo "$missing"; exit 1; fi
           flyctl auth docker
           docker push -q "$IMAGE"
           flyctl deploy --image "$IMAGE"

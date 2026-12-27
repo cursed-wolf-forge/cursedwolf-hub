@@ -1,0 +1,46 @@
+name: Publish an app
+
+# An app's repository calls this after its own tests. It builds the app's image and, on main,
+# publishes it and deploys the hub with it.
+on:
+  workflow_call:
+    inputs:
+      test:
+        description: A script in the app's repository that tests the image named in $IMAGE.
+        type: string
+        default: ''
+    secrets:
+      FLY_API_TOKEN:
+        required: true
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    env:
+      REPOSITORY: ghcr.io/${{ github.repository }}
+      IMAGE: ghcr.io/${{ github.repository }}:${{ github.sha }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" --tag "$IMAGE" --tag "$REPOSITORY:latest" .
+      - if: inputs.test
+        run: bash "$TEST"
+        env:
+          TEST: ${{ inputs.test }}
+      - if: github.ref == 'refs/heads/main'
+        run: |
+          echo "$TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          docker push --all-tags "$REPOSITORY"
+        env:
+          TOKEN: ${{ github.token }}
+
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    needs: image
+    permissions:
+      contents: read
+    uses: kirsten-schelling/cursedwolf-hub/.github/workflows/deploy.yml@main
+    secrets:
+      FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}

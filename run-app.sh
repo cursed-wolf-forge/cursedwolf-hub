@@ -1,12 +1,12 @@
 #!/bin/sh
-# run-app.sh <app> <run|release>: runs that command from apps.json in the app's folder, with only the secrets it lists.
+# run-app.sh <app> <run|release> [folder]: runs that command from apps.json in the app's folder, with only the secrets it lists.
 set -eu
 
 app=$(jq -c --arg name "$1" '.[] | select(.name == $name)' /hub/page/apps.json)
 command=$(printf '%s' "$app" | jq -r --arg field "$2" '.[$field]')
 secrets=$(printf '%s' "$app" | jq -r '.secrets[]')
 
-cd "/$1"
+cd "${3:-/$1}"
 set --
 for secret in $secrets; do
   value=$(printenv "$secret") || {

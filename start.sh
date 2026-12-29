@@ -27,9 +27,13 @@ keep() {
   child=
   trap 'trap - TERM; kill "$child" 2>/dev/null || true; wait "$child" || true; exit 0' TERM
   while :; do
+    version=$(readlink "/data/apps/$1/current" || true)
     /hub/run-app.sh "$1" run &
     child=$!
+    echo "$child" > "$run/$1.pid"
     wait "$child" || true
+    rm -f "$run/$1.pid"
+    if [ "$(readlink "/data/apps/$1/current" || true)" != "$version" ]; then continue; fi
     echo "$1 stopped. Starting it again in 5 seconds." >&2
     sleep 5 &
     child=$!
@@ -41,6 +45,7 @@ join hub /hub/page &
 kept=
 for name in $(jq -r '.[].name' "$apps"); do
   mkdir -p "/data/$name" "/run/$name"
+  ln -sfn "/data/apps/$name/current" "/$name"
   join "$name" "$(jq -r --arg name "$name" '.[] | select(.name == $name) | .serve' "$apps")" &
   keep "$name" &
   kept="$kept $!"

@@ -12,41 +12,18 @@ Everything is reachable only over Tailscale. The Fly.io app has no public addres
 
 ## How it works
 
-- `apps.json` has one entry per app. The image, the addresses, the hub page and the checks all come from it.
-- An app's repository only tests and publishes its own image. It knows nothing about the hub.
-- `deploy.yml` here looks for new images every 15 minutes. When there is one, it puts the newest image of every app into one image,
-  tests it and deploys it. A push to `main` here deploys too. To deploy at once, run Deploy from the Actions tab.
+- `apps.json` has one entry per app. The addresses, the hub page and the checks all come from it.
+- A push to an app's `main` tests it, sends its folder to the machine and restarts that app. Nothing else restarts.
+  `install.sh` does the machine's part: it runs the app's `release` command, switches to the new version, and goes back to the one
+  before if the new one does not answer within a minute. The app's workflow fails when that happens.
+- A push to `main` here replaces the machine's own image, which restarts every app for a few seconds.
 - Each app and the hub page is a tailnet device of its own. An app that stops is started again without touching the others.
-- `/data` is the volume: `/data/<app>` is each app's own folder, and `/data/tailnet` keeps the Tailscale identities.
+- `/data` is the volume: `/data/<app>` is each app's own data, `/data/apps/<app>` its current and previous version, and
+  `/data/tailnet` the Tailscale identities. If the volume is ever lost, run each app's workflow again.
 
 ## Adding an app
 
-**1. In the app's repository**, add a `Dockerfile` whose image keeps everything the app needs in one folder, `/<name>`. It runs on
-Debian 12, so a program that needs a runtime brings it in that folder. Then add this job to the workflow that tests it:
-
-```yaml
-publish:
-  if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-  needs: [test]
-  permissions:
-    contents: read
-    packages: write
-  runs-on: ubuntu-latest
-  env:
-    REPOSITORY: ghcr.io/${{ github.repository }}
-  steps:
-    - uses: actions/checkout@v4
-    - run: |
-        docker build --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" --tag "$REPOSITORY:$GITHUB_SHA" --tag "$REPOSITORY:latest" .
-        echo "$TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
-        docker push --all-tags "$REPOSITORY"
-      env:
-        TOKEN: ${{ github.token }}
-```
-
-Push once, then make the image public in its package settings. An organisation's packages start private, and the hub cannot read those.
-
-**2. Here**, set the app's secrets if it has any, and add its entry to `apps.json`:
+**1. Here**, set the app's secrets if it has any, and add its entry to `apps.json`:
 
 ```bash
 fly secrets set --stage --app meal-roulette CHORES_DATABASE_URL=...
@@ -54,17 +31,40 @@ fly secrets set --stage --app meal-roulette CHORES_DATABASE_URL=...
 
 | Field | |
 |---|---|
-| `name` | its device name, its folder in the image, and so `https://<name>.<tailnet>.ts.net` |
+| `name` | its device name, its folder `/<name>` on the machine, and so `https://<name>.<tailnet>.ts.net` |
 | `title`, `about`, `icon` | its tile on the hub page; `icon` is a path on the app |
-| `image` | without a tag |
 | `run` | the command that starts it, from inside its folder |
 | `serve` | the local port it listens on, or `unix:/run/<name>/<file>` for a socket |
 | `secrets` | the only secrets it is given |
-| `release` | optional: a command to run before each deploy, such as migrations |
+| `release` | optional: a command to run before switching to a new version, such as migrations |
 | `packages` | optional: Debian packages it needs |
 
 An app must listen on `127.0.0.1` or a socket. Only behind a socket can it trust the identity headers Tailscale sends, because other
 devices on the tailnet can reach local ports. If it limits framing, it must allow `https://hub.<tailnet>.ts.net`.
+
+Push this first. The app's address has nothing behind it until the next step.
+
+**2. In the app's repository**, add the secret `FLY_API_TOKEN` (`fly tokens create deploy --app meal-roulette --name <name>`), and a
+`Dockerfile` whose image keeps everything the app needs in one folder, `/<name>`. It runs on Debian 12, so a program that needs a
+runtime brings it in that folder. Then add this job to the workflow that tests it:
+
+```yaml
+deploy:
+  if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+  needs: [test]
+  runs-on: ubuntu-latest
+  concurrency: deploy
+  steps:
+    - uses: actions/checkout@v4
+    - run: docker build --tag app .
+    - run: |
+        curl -fsSL https://github.com/superfly/flyctl/releases/download/v0.5.10/flyctl_0.5.10_Linux_x86_64.tar.gz | sudo tar -xz -C /usr/local/bin flyctl
+        docker cp "$(docker create app):/<name>/." - > app.tar
+        gzip app.tar
+        flyctl ssh console --app meal-roulette --command "/hub/install.sh <name>" < app.tar.gz
+      env:
+        FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+```
 
 ## Secrets
 
@@ -72,14 +72,12 @@ On the Fly app `meal-roulette`, which has kept its first name: `TS_AUTHKEY`, a r
 device joins for the first time, and the secrets named in `apps.json`. `WIKI_DEPLOY_KEY` is an SSH key that can write to the wiki's
 pages repository and nothing else.
 
-On GitHub, only here: `FLY_API_TOKEN`.
+On GitHub, here and in each app's repository: `FLY_API_TOKEN`. Each repository has a token of its own, but every one of them can
+change the whole machine.
 
 ## If a new version does not arrive
 
-Look at the Deploy runs in the Actions tab. GitHub pauses the 15-minute check when nothing has changed in this repository for 60 days,
-and emails first. Turn it on again from the same tab.
-
-To go back to an older version of an app, disable the Deploy workflow first, or the next check brings the newest one back.
+Look at the app's latest run in its Actions tab. To go back to an older version, revert the commit and push.
 
 ## If something does not load
 

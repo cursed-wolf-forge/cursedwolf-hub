@@ -5,7 +5,7 @@ One private machine that runs our apps, and one installable page that opens them
 | Address | What | Code |
 |---|---|---|
 | `https://hub.<tailnet>.ts.net` | the hub page | `page/` |
-| `https://wiki.<tailnet>.ts.net` | the wiki | [cursedwolf-wiki](https://github.com/kirsten-schelling/cursedwolf-wiki) |
+| `https://wiki.<tailnet>.ts.net` | the wiki | [cursedwolf-wiki](https://github.com/cursed-wolf-forge/cursedwolf-wiki) |
 | `https://meal-roulette.<tailnet>.ts.net` | Meal Roulette | [meal-roulette](https://github.com/kirsten-schelling/meal-roulette) |
 
 Everything is reachable only over Tailscale. The Fly.io app has no public address, and a deploy fails if it ever gets one.

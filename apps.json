@@ -4,7 +4,7 @@
     "title": "Wiki",
     "about": "Our shared pages and notes",
     "icon": "/logo.svg",
-    "image": "ghcr.io/kirsten-schelling/cursedwolf-wiki",
+    "image": "ghcr.io/cursed-wolf-forge/cursedwolf-wiki",
     "packages": ["git", "openssh-client"],
     "run": "/wiki/start.sh",
     "serve": "unix:/run/wiki/http.sock",

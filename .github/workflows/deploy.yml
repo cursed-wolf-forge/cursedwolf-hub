@@ -5,9 +5,6 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
-  # Looks for new app images.
-  schedule:
-    - cron: '7,22,37,52 * * * *'
 
 permissions:
   contents: read
@@ -17,73 +14,21 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  check:
-    runs-on: ubuntu-latest
-    outputs:
-      needed: ${{ steps.compare.outputs.needed }}
-    steps:
-      - uses: actions/checkout@v4
-      - name: Install flyctl
-        if: github.event_name == 'schedule'
-        run: curl -fsSL https://github.com/superfly/flyctl/releases/download/v0.5.10/flyctl_0.5.10_Linux_x86_64.tar.gz | sudo tar -xz -C /usr/local/bin flyctl
-      - name: See if the machine already runs the newest images
-        id: compare
-        env:
-          FLY_API_TOKEN: ${{ github.event_name == 'schedule' && secrets.FLY_API_TOKEN || '' }}
-        run: |
-          tag=$(bash resolve.sh)
-          cat build/images
-          needed=true
-          if [ "$GITHUB_EVENT_NAME" = schedule ]; then
-            running=$(flyctl machine list --json | jq -r '.[].config.image')
-            echo "Running $running, newest is $tag"
-            if grep -q ":$tag" <<< "$running"; then needed=false; fi
-          fi
-          echo "needed=$needed" >> "$GITHUB_OUTPUT"
-
   deploy:
-    needs: check
-    if: needs.check.outputs.needed == 'true'
     runs-on: ubuntu-latest
+    env:
+      IMAGE: registry.fly.io/meal-roulette:hub-${{ github.sha }}
     steps:
       - uses: actions/checkout@v4
-      - name: Build
-        run: |
-          tag=$(bash resolve.sh)
-          echo "IMAGE=registry.fly.io/meal-roulette:$tag" >> "$GITHUB_ENV"
-          bash build.sh "registry.fly.io/meal-roulette:$tag"
-      - name: Give an app only the secrets it lists
-        run: |
-          echo '[{ "name": "hub", "run": "env", "secrets": ["LISTED"] }]' > "$RUNNER_TEMP/apps.json"
-          docker run --rm -v "$RUNNER_TEMP/apps.json:/hub/page/apps.json" -e LISTED=yes -e OTHER=no "$IMAGE" /hub/run-app.sh hub run > "$RUNNER_TEMP/seen"
-          grep '^LISTED=yes$' "$RUNNER_TEMP/seen"
-          ! grep '^OTHER=' "$RUNNER_TEMP/seen"
-      - name: Give every app an address, keep retrying one that cannot start, and stop when asked
-        run: |
-          mkdir "$RUNNER_TEMP/stand-ins"
-          printf '#!/bin/sh\nexec sleep 600\n' > "$RUNNER_TEMP/stand-ins/tailscaled"
-          printf '#!/bin/sh\necho "tailscale $*"\n' > "$RUNNER_TEMP/stand-ins/tailscale"
-          chmod +x "$RUNNER_TEMP"/stand-ins/*
-          docker run -d --name hub --memory 512m -v "$RUNNER_TEMP/stand-ins/tailscaled:/usr/local/bin/tailscaled" -v "$RUNNER_TEMP/stand-ins/tailscale:/usr/local/bin/tailscale" -e TS_AUTHKEY=none "$IMAGE"
-          first=$(jq -r '.[0].name' apps.json)
-          for _ in $(seq 45); do test "$(docker logs hub 2>&1 | grep -c "$first stopped")" -ge 2 && break; sleep 1; done
-          docker logs hub > "$RUNNER_TEMP/log" 2>&1
-          test "$(grep -c "$first stopped" "$RUNNER_TEMP/log")" -ge 2
-          jq -r '.[] | "\(.name).sock serve --bg \(.serve)"' apps.json > "$RUNNER_TEMP/served"
-          echo 'hub.sock serve --bg /hub/page' >> "$RUNNER_TEMP/served"
-          while read -r line; do grep -F "$line" "$RUNNER_TEMP/log"; done < "$RUNNER_TEMP/served"
-          docker stop --time 15 hub
-          test "$(docker inspect --format '{{.State.ExitCode}}' hub)" = 0
-      - if: failure()
-        run: docker logs hub
-      - name: Install flyctl
-        if: github.event_name != 'pull_request'
-        run: curl -fsSL https://github.com/superfly/flyctl/releases/download/v0.5.10/flyctl_0.5.10_Linux_x86_64.tar.gz | sudo tar -xz -C /usr/local/bin flyctl
+      - run: bash check.sh
+      - run: docker build --pull --build-arg PACKAGES="$(jq -r '[.[].packages // [] | .[]] | unique | join(" ")' apps.json)" --tag "$IMAGE" .
+      - run: bash test.sh
       - name: Deploy
         if: github.event_name != 'pull_request'
         env:
           FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
         run: |
+          curl -fsSL https://github.com/superfly/flyctl/releases/download/v0.5.10/flyctl_0.5.10_Linux_x86_64.tar.gz | sudo tar -xz -C /usr/local/bin flyctl
           flyctl secrets list --json | jq -r '.[].name' > "$RUNNER_TEMP/set"
           missing=$(jq -r '.[] | .name as $app | .secrets[] | "\(.) \($app)"' apps.json | while read -r secret app; do grep -qx "$secret" "$RUNNER_TEMP/set" || echo "$app needs the secret $secret. Set it with: fly secrets set --stage --app meal-roulette $secret=..."; done)
           if [ -n "$missing" ]; then echo "$missing"; exit 1; fi

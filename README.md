@@ -5,7 +5,7 @@ One private machine that runs our apps, and one installable page that opens them
 | Address | What | Code |
 |---|---|---|
 | `https://hub.<tailnet>.ts.net` | the hub page | `page/` |
-| `https://wiki.<tailnet>.ts.net` | the wiki | [cursedwolf-wiki](https://github.com/kirsten-schelling/cursedwolf-wiki) |
+| `https://wiki.<tailnet>.ts.net` | the wiki | [cursedwolf-wiki](https://github.com/cursed-wolf-forge/cursedwolf-wiki) |
 | `https://meal-roulette.<tailnet>.ts.net` | Meal Roulette | [meal-roulette](https://github.com/kirsten-schelling/meal-roulette) |
 
 Everything is reachable only over Tailscale. The Fly.io app has no public address, and a deploy fails if it ever gets one.
@@ -44,7 +44,7 @@ publish:
         TOKEN: ${{ github.token }}
 ```
 
-Push once. The image must be public, as it is when the repository is.
+Push once, then make the image public in its package settings. An organisation's packages start private, and the hub cannot read those.
 
 **2. Here**, set the app's secrets if it has any, and add its entry to `apps.json`:
 

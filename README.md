@@ -13,8 +13,9 @@ Everything is reachable only over Tailscale. The Fly.io app has no public addres
 ## How it works
 
 - `apps.json` has one entry per app. The image, the addresses, the hub page and the checks all come from it.
-- An app's repository calls `publish.yml` here after its own tests. That publishes the app's image, then runs `deploy.yml`, which
-  puts the newest image of every app into one image, tests it and deploys it. A push to `main` here deploys too.
+- An app's repository only tests and publishes its own image. It knows nothing about the hub.
+- `deploy.yml` here looks for new images every 15 minutes. When there is one, it puts the newest image of every app into one image,
+  tests it and deploys it. A push to `main` here deploys too. To deploy at once, run Deploy from the Actions tab.
 - Each app and the hub page is a tailnet device of its own. An app that stops is started again without touching the others.
 - `/data` is the volume: `/data/<app>` is each app's own folder, and `/data/tailnet` keeps the Tailscale identities.
 
@@ -30,16 +31,20 @@ publish:
   permissions:
     contents: read
     packages: write
-  uses: kirsten-schelling/cursedwolf-hub/.github/workflows/publish.yml@main
-  secrets:
-    FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+  runs-on: ubuntu-latest
+  env:
+    REPOSITORY: ghcr.io/${{ github.repository }}
+  steps:
+    - uses: actions/checkout@v4
+    - run: |
+        docker build --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" --tag "$REPOSITORY:$GITHUB_SHA" --tag "$REPOSITORY:latest" .
+        echo "$TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+        docker push --all-tags "$REPOSITORY"
+      env:
+        TOKEN: ${{ github.token }}
 ```
 
-Give the repository its token, then push once. The image must be public, as it is when the repository is.
-
-```bash
-fly tokens create deploy --app meal-roulette --name <name> | gh secret set FLY_API_TOKEN --repo kirsten-schelling/<repository>
-```
+Push once. The image must be public, as it is when the repository is.
 
 **2. Here**, set the app's secrets if it has any, and add its entry to `apps.json`:
 
@@ -67,7 +72,14 @@ On the Fly app `meal-roulette`, which has kept its first name: `TS_AUTHKEY`, a r
 device joins for the first time, and the secrets named in `apps.json`. `WIKI_DEPLOY_KEY` is an SSH key that can write to the wiki's
 pages repository and nothing else.
 
-On GitHub, here and in each app's repository: `FLY_API_TOKEN`.
+On GitHub, only here: `FLY_API_TOKEN`.
+
+## If a new version does not arrive
+
+Look at the Deploy runs in the Actions tab. GitHub pauses the 15-minute check when nothing has changed in this repository for 60 days,
+and emails first. Turn it on again from the same tab.
+
+To go back to an older version of an app, disable the Deploy workflow first, or the next check brings the newest one back.
 
 ## If something does not load
 

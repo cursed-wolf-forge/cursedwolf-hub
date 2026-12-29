@@ -5,29 +5,53 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
-  # publish.yml calls this once an app has a new image.
-  workflow_call:
-    secrets:
-      FLY_API_TOKEN:
-        required: true
+  # Looks for new app images.
+  schedule:
+    - cron: '7,22,37,52 * * * *'
 
 permissions:
   contents: read
 
+concurrency:
+  group: hub-${{ github.event_name == 'pull_request' && github.ref || 'deploy' }}
+  cancel-in-progress: false
+
 jobs:
-  deploy:
+  check:
     runs-on: ubuntu-latest
-    concurrency:
-      group: hub-${{ github.event_name == 'pull_request' && github.ref || 'deploy' }}
-      cancel-in-progress: false
-    env:
-      IMAGE: registry.fly.io/meal-roulette:hub-${{ github.run_id }}-${{ github.run_attempt }}
+    outputs:
+      needed: ${{ steps.compare.outputs.needed }}
     steps:
       - uses: actions/checkout@v4
-        with:
-          repository: kirsten-schelling/cursedwolf-hub
-          ref: ${{ github.repository == 'kirsten-schelling/cursedwolf-hub' && github.ref || 'main' }}
-      - run: bash build.sh "$IMAGE"
+      - name: Install flyctl
+        if: github.event_name == 'schedule'
+        run: curl -fsSL https://github.com/superfly/flyctl/releases/download/v0.5.10/flyctl_0.5.10_Linux_x86_64.tar.gz | sudo tar -xz -C /usr/local/bin flyctl
+      - name: See if the machine already runs the newest images
+        id: compare
+        env:
+          FLY_API_TOKEN: ${{ github.event_name == 'schedule' && secrets.FLY_API_TOKEN || '' }}
+        run: |
+          tag=$(bash resolve.sh)
+          cat build/images
+          needed=true
+          if [ "$GITHUB_EVENT_NAME" = schedule ]; then
+            running=$(flyctl machine list --json | jq -r '.[].config.image')
+            echo "Running $running, newest is $tag"
+            if grep -q ":$tag" <<< "$running"; then needed=false; fi
+          fi
+          echo "needed=$needed" >> "$GITHUB_OUTPUT"
+
+  deploy:
+    needs: check
+    if: needs.check.outputs.needed == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: |
+          tag=$(bash resolve.sh)
+          echo "IMAGE=registry.fly.io/meal-roulette:$tag" >> "$GITHUB_ENV"
+          bash build.sh "registry.fly.io/meal-roulette:$tag"
       - name: Give an app only the secrets it lists
         run: |
           echo '[{ "name": "hub", "run": "env", "secrets": ["LISTED"] }]' > "$RUNNER_TEMP/apps.json"

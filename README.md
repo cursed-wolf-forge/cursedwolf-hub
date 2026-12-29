@@ -44,7 +44,7 @@ publish:
         TOKEN: ${{ github.token }}
 ```
 
-Push once. The image must be public, as it is when the repository is.
+Push once, then make the image public in its package settings. An organisation's packages start private, and the hub cannot read those.
 
 **2. Here**, set the app's secrets if it has any, and add its entry to `apps.json`:
 
